@@ -36,11 +36,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.net.URI;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -62,6 +64,10 @@ class ServicioUsuariosTest {
     private TokenClient tokenClient;
     @Mock
     private KafkaTemplate<String, Object> kafkaTemplate;
+    @Mock
+    private RecuperacionPasswordWorker recuperacionPasswordWorker;
+    @Mock
+    private VerificacionEmailWorker verificacionEmailWorker;
 
     @Mock
     private RealmResource realmResource;
@@ -121,7 +127,7 @@ class ServicioUsuariosTest {
         assertEquals("Gómez", usuario.getValue().getLastName());
         assertEquals("a.gomez@x.com", usuario.getValue().getEmail());
         assertTrue(usuario.getValue().isEnabled());
-        assertTrue(usuario.getValue().isEmailVerified());
+        assertFalse(usuario.getValue().isEmailVerified());
         assertEquals(1, usuario.getValue().getCredentials().size());
         assertFalse(usuario.getValue().getCredentials().get(0).isTemporary());
         assertEquals(OAuth2Constants.PASSWORD, usuario.getValue().getCredentials().get(0).getType());
@@ -132,6 +138,7 @@ class ServicioUsuariosTest {
         ArgumentCaptor<List<RoleRepresentation>> roles = (ArgumentCaptor<List<RoleRepresentation>>) (ArgumentCaptor<?>) ArgumentCaptor.forClass(List.class);
         verify(roleScopeResource).add(roles.capture());
         assertEquals("admin", roles.getValue().get(0).getName());
+        verify(verificacionEmailWorker).enviarCorreoVerificacion(KEYCLOAK_ID, "a.gomez@x.com");
     }
 
     @Test
@@ -143,6 +150,7 @@ class ServicioUsuariosTest {
 
         verify(keycloakProvider).obtenerRol("user");
         verify(roleScopeResource).add(any());
+        verify(verificacionEmailWorker).enviarCorreoVerificacion(KEYCLOAK_ID, "u.nuevo@x.com");
     }
 
     @Test
@@ -151,6 +159,8 @@ class ServicioUsuariosTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("admin-master", null, List.of()));
         mockearRegistroExitoso("driver");
+        when(kafkaTemplate.send(eq("inicio-registro-conductor"), eq(KEYCLOAK_ID), any()))
+                .thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
 
         servicioUsuarios.createConductor(new ConductorUsuarioDto(
                 "a.perez", "pass123", "a.perez@x.com", "12345678901", "Andrés", "Pérez",
@@ -166,12 +176,15 @@ class ServicioUsuariosTest {
         assertEquals("12345678901", evento.getValue().getDni().toString());
         assertEquals(List.of("A"), evento.getValue().getCategoriasLicencia().stream().map(String::valueOf).toList());
         assertEquals("admin-master", evento.getValue().getAdminId().toString());
+        verify(verificacionEmailWorker).enviarCorreoVerificacion(KEYCLOAK_ID, "a.perez@x.com");
     }
 
     @Test
     @DisplayName("createConductor sin autenticación publica el evento con adminId null")
     void createConductorSinAuthPublicaNullAdminId() {
         mockearRegistroExitoso("driver");
+        when(kafkaTemplate.send(eq("inicio-registro-conductor"), eq(KEYCLOAK_ID), any()))
+                .thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
 
         servicioUsuarios.createConductor(new ConductorUsuarioDto(
                 "a.perez", "pass123", "a.perez@x.com", "12345678901", "Andrés", "Pérez",
@@ -180,6 +193,25 @@ class ServicioUsuariosTest {
         ArgumentCaptor<RegistroConductorIniciado> evento = ArgumentCaptor.forClass(RegistroConductorIniciado.class);
         verify(kafkaTemplate).send(eq("inicio-registro-conductor"), eq(KEYCLOAK_ID), evento.capture());
         assertNull(evento.getValue().getAdminId());
+        verify(verificacionEmailWorker).enviarCorreoVerificacion(KEYCLOAK_ID, "a.perez@x.com");
+    }
+
+    @Test
+    @DisplayName("createConductor falla en Kafka y ejecuta rollback preventivo en Keycloak")
+    void createConductorFallaKafkaYEjecutaRollback() {
+        mockearRegistroExitoso("driver");
+        CompletableFuture<SendResult<String, Object>> futureFallo = new CompletableFuture<>();
+        futureFallo.completeExceptionally(new RuntimeException("Kafka no disponible"));
+        when(kafkaTemplate.send(eq("inicio-registro-conductor"), eq(KEYCLOAK_ID), any())).thenReturn(futureFallo);
+
+        UserCreationException ex = assertThrows(UserCreationException.class, () ->
+                servicioUsuarios.createConductor(new ConductorUsuarioDto(
+                        "a.perez", "pass123", "a.perez@x.com", "12345678901", "Andrés", "Pérez",
+                        List.of("A"), true)));
+
+        assertEquals("Error al iniciar el registro de conductor en la flota; operación cancelada", ex.getMessage());
+        verify(userResource).remove();
+        verify(verificacionEmailWorker, never()).enviarCorreoVerificacion(anyString(), anyString());
     }
 
     @Test
@@ -396,21 +428,12 @@ class ServicioUsuariosTest {
     }
 
     @Test
-    @DisplayName("solicitarRecuperacionPassword dispara executeActionsEmail si el usuario existe")
-    void solicitarRecuperacionPasswordUsuarioExiste() {
-        UserRepresentation rep = new UserRepresentation();
-        rep.setId("id-recup");
-
-        when(keycloakProvider.getRealmResource()).thenReturn(realmResource);
-        when(realmResource.users()).thenReturn(usersResource);
-        when(usersResource.searchByEmail("correo@x.com", true)).thenReturn(List.of(rep));
-        when(keycloakProvider.getUserResource()).thenReturn(usersResource);
-        when(usersResource.get("id-recup")).thenReturn(userResource);
-
+    @DisplayName("solicitarRecuperacionPassword delega en el worker de forma no bloqueante")
+    void solicitarRecuperacionPasswordDelegaEnWorker() {
         MensajeRespuestaDto respuesta = servicioUsuarios.solicitarRecuperacionPassword(
                 new RecuperarPasswordDto("correo@x.com"));
 
         assertNotNull(respuesta.mensaje());
-        verify(userResource).executeActionsEmail(List.of("UPDATE_PASSWORD"));
+        verify(recuperacionPasswordWorker).enviarCorreoRecuperacion("correo@x.com");
     }
 }

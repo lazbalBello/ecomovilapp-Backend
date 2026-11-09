@@ -1,0 +1,23 @@
+{
+  "type": "record",
+  "name": "ReintentoVerificacionEmail",
+  "namespace": "com.servicioTransporte.flota.eventos.usuario.verificacion",
+  "doc": "Evento para gestionar el reintento asincrono y resiliente del envio de correo de verificacion en Keycloak",
+  "fields": [
+    {
+      "name": "keycloakId",
+      "type": "string",
+      "doc": "Identificador unico UUID del usuario en Keycloak"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "doc": "Direccion de correo electronico del usuario"
+    },
+    {
+      "name": "timestamp",
+      "type": "long",
+      "doc": "Marca de tiempo epoch en milisegundos de la creacion de la solicitud"
+    }
+  ]
+}

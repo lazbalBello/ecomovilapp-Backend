@@ -49,4 +49,31 @@ public class AsyncConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * Executor dedicado para el worker de verificación de correo electrónico.
+     *
+     * <ul>
+     *   <li>{@code corePoolSize=2}: 2 hilos base para envíos concurrentes.</li>
+     *   <li>{@code maxPoolSize=10}: hasta 10 hilos en picos de registro.</li>
+     *   <li>{@code queueCapacity=100}: cola acotada de hasta 100 registros en espera.</li>
+     *   <li>{@code keepAliveSeconds=30}: terminación de hilos inactivos.</li>
+     *   <li>{@code CallerRunsPolicy}: si se satura, ejecuta en el hilo invocador o frena
+     *       al llamador para garantizar que ninguna verificación se descarte silenciosamente.</li>
+     * </ul>
+     */
+    @Bean("verificacionEmailExecutor")
+    public Executor verificacionEmailExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(10);
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("verify-email-");
+        executor.setKeepAliveSeconds(30);
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(10);
+        executor.initialize();
+        return executor;
+    }
 }

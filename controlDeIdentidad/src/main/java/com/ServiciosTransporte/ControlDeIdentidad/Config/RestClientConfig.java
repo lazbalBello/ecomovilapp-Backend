@@ -14,8 +14,8 @@ public class RestClientConfig {
     public ResteasyClient resteasyClient() {
         return new ResteasyClientBuilderImpl()
                 .connectionPoolSize(20)
-                .connectTimeout(3, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
                 .build();
     }
 

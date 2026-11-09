@@ -35,6 +35,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Slf4j
 @Service
@@ -50,6 +53,7 @@ public class ServicioUsuarios {
     private final TokenClient tokenClient;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final RecuperacionPasswordWorker recuperacionPasswordWorker;
+    private final VerificacionEmailWorker verificacionEmailWorker;
 
     public List<UserRepresentation> findAllUsers() {
         return keycloakProvider.getRealmResource()
@@ -64,19 +68,34 @@ public class ServicioUsuarios {
     }
 
     public void createAdmin(@NonNull UsuarioDto usuarioDto) {
-        registrarUsuario(usuarioDto.nombreUsuario(), usuarioDto.nombre(), usuarioDto.apellido(), usuarioDto.email(), usuarioDto.password(),
+        String keycloakId = registrarUsuario(usuarioDto.nombreUsuario(), usuarioDto.nombre(), usuarioDto.apellido(), usuarioDto.email(), usuarioDto.password(),
                 ROL_ADMIN, "Ya está registrado este administrador", "Error al registrar el administrador");
+        verificacionEmailWorker.enviarCorreoVerificacion(keycloakId, usuarioDto.email());
     }
 
     public void createUser(@NonNull UsuarioDto usuarioDto) {
-        registrarUsuario(usuarioDto.nombreUsuario(), usuarioDto.nombre(), usuarioDto.apellido(), usuarioDto.email(), usuarioDto.password(),
+        String keycloakId = registrarUsuario(usuarioDto.nombreUsuario(), usuarioDto.nombre(), usuarioDto.apellido(), usuarioDto.email(), usuarioDto.password(),
                 ROL_USER, "Ya está registrado este usuario", "Error al crear el usuario");
+        verificacionEmailWorker.enviarCorreoVerificacion(keycloakId, usuarioDto.email());
     }
 
     public void createConductor(ConductorUsuarioDto userDto) {
         String keycloakId = registrarUsuario(userDto.nombreUsuario(), userDto.nombre(), userDto.apellidos(), userDto.email(), userDto.password(),
                 ROL_DRIVER, "Ya está registrado este usuario", "Error al crear el usuario");
-        publicarRegistroConductor(keycloakId, userDto);
+        try {
+            publicarRegistroConductor(keycloakId, userDto);
+        } catch (Exception e) {
+            log.error("Fallo al publicar inicio-registro-conductor para usuario {}. Ejecutando rollback preventivo en Keycloak: {}",
+                    keycloakId, e.getMessage(), e);
+            try {
+                deleteUser(keycloakId);
+                log.info("Rollback preventivo exitoso: usuario {} eliminado de Keycloak tras fallo en Kafka", keycloakId);
+            } catch (Exception exRollback) {
+                log.error("CRÍTICO: Falló el rollback preventivo en Keycloak para usuario {}: {}", keycloakId, exRollback.getMessage(), exRollback);
+            }
+            throw new UserCreationException("Error al iniciar el registro de conductor en la flota; operación cancelada");
+        }
+        verificacionEmailWorker.enviarCorreoVerificacion(keycloakId, userDto.email());
     }
 
     public void deleteUser(String userId) {
@@ -252,8 +271,9 @@ public class ServicioUsuarios {
         usuario.setLastName(apellido);
         usuario.setUsername(nombreUsuario);
         usuario.setEmail(email);
-        usuario.setEmailVerified(true);
+        usuario.setEmailVerified(false);
         usuario.setEnabled(true);
+        usuario.setRequiredActions(List.of("VERIFY_EMAIL"));
         usuario.setCredentials(List.of(credencial));
         return usuario;
     }
@@ -282,7 +302,16 @@ public class ServicioUsuarios {
                 .setCategoriasLicencia(new ArrayList<>(userDto.categoriasLicencia()))
                 .setAdminId(obtenerAdminId())
                 .build();
-        kafkaTemplate.send(TOPIC_INIT, keycloakId, evento);
+        try {
+            kafkaTemplate.send(TOPIC_INIT, keycloakId, evento).get(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Interrupción al enviar evento a Kafka", e);
+        } catch (ExecutionException e) {
+            throw new RuntimeException("Error en broker de Kafka al enviar evento", e.getCause() != null ? e.getCause() : e);
+        } catch (TimeoutException e) {
+            throw new RuntimeException("Timeout esperando confirmación de Kafka al registrar conductor", e);
+        }
     }
 
     private String obtenerAdminId() {
