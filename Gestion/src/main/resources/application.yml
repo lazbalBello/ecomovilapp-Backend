@@ -5,11 +5,15 @@ logging:
 
 server:
     port: 8081
+    compression:
+        enabled: true
+        min-response-size: 2048
+        mime-types: application/json
 
 spring:
     kafka:
-      bootstrap-servers:
-        - ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
+      bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
+
       properties:
         schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8086}
         retries: 3
@@ -64,8 +68,11 @@ spring:
                 jwt:
                     issuer-uri: ${ISSUER}
                     jwk-set-uri: ${JWK_URL}
-
+    mvc:
+      async:
+        request-timeout: 11000ms
       
+  
 
 eureka:
   instance:
@@ -75,3 +82,14 @@ eureka:
   client:
     service-url:
       defaultZone: ${EUREKA_URI:http://localhost:8761/eureka/}
+
+# Módulo de Recorridos Históricos
+historico:
+  kafka:
+    margen-posterior-min: 120
+    deadline-ms: 8000
+  depuracion:
+    max-velocidad-kmh: 150.0
+  detenciones:
+    duracion-minima-default-seg: 60
+

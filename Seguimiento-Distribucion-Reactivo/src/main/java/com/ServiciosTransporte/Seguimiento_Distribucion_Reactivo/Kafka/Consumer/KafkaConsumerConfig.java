@@ -42,7 +42,7 @@ public class KafkaConsumerConfig {
 
         // Optimización de consumo:
         // Loteamos un poco la lectura para que el bufferTimeout del consumidor tenga datos que procesar
-        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
         props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "500");
 
         return ReceiverOptions.<String, TelemetriaVehiculo>create(props)

@@ -6,9 +6,11 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -21,6 +23,43 @@ import org.springframework.web.server.ResponseStatusException;
 
 @ControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ConsultaRecorridoConcurrenteException.class)
+    public ResponseEntity<?> handleConsultaConcurrente(ConsultaRecorridoConcurrenteException ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", "5")
+                .body(cuerpoBase(HttpStatus.TOO_MANY_REQUESTS.value(), ex.getMessage(), request));
+    }
+
+    @ExceptionHandler(ParametrosRecorridoInvalidosException.class)
+    public ResponseEntity<?> handleParametrosInvalidos(ParametrosRecorridoInvalidosException ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(cuerpoBase(HttpStatus.BAD_REQUEST.value(), ex.getMessage(), request));
+    }
+
+    @ExceptionHandler(VehiculoSinGpsException.class)
+    public ResponseEntity<?> handleVehiculoSinGps(VehiculoSinGpsException ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                .body(cuerpoBase(HttpStatus.UNPROCESSABLE_ENTITY.value(), ex.getMessage(), request));
+    }
+
+    @ExceptionHandler(LimiteEscaneoExcedidoException.class)
+    public ResponseEntity<?> handleLimiteEscaneo(LimiteEscaneoExcedidoException ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                .body(cuerpoBase(HttpStatus.UNPROCESSABLE_ENTITY.value(), ex.getMessage(), request));
+    }
+
+    @ExceptionHandler(TimeoutRecorridoException.class)
+    public ResponseEntity<?> handleTimeoutRecorrido(TimeoutRecorridoException ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
+                .body(cuerpoBase(HttpStatus.GATEWAY_TIMEOUT.value(), ex.getMessage(), request));
+    }
+
+    @ExceptionHandler(ServicioTelemetriaNoDisponibleException.class)
+    public ResponseEntity<?> handleTelemetriaNoDisponible(ServicioTelemetriaNoDisponibleException ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(cuerpoBase(HttpStatus.SERVICE_UNAVAILABLE.value(), ex.getMessage(), request));
+    }
 
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<?> handleResponseStatusException(ResponseStatusException ex, WebRequest request) {
@@ -75,6 +114,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<?> handlerIllegalArgumentException(IllegalArgumentException ex, WebRequest request) {
         return new ResponseEntity<>(cuerpoBase(HttpStatus.BAD_REQUEST.value(),
                 ex.getMessage(), request), HttpStatus.BAD_REQUEST);
+    }
+
+    @ExceptionHandler({MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<?> handleParametrosMalFormados(Exception ex, WebRequest request) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(cuerpoBase(HttpStatus.BAD_REQUEST.value(),
+                        "Parámetro de petición inválido: " + ex.getMessage(), request));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

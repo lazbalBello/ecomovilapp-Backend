@@ -31,7 +31,8 @@ RUN --mount=type=cache,target=/root/.m2 \
 # ── Etapa 2: Runtime ligero ────────────────────────────────────────────────────
 FROM eclipse-temurin:21-jre-alpine
 
-RUN apk add --no-cache libc6-compat gcompat
+# gcompat/libstdc++: loader glibc y runtime C++ que exige snappy-java (compresión Kafka)
+RUN apk add --no-cache libc6-compat gcompat libstdc++
 
 # Hardening: Crear usuario no-root
 RUN addgroup -S spring && adduser -S spring -G spring

@@ -36,6 +36,10 @@ RUN --mount=type=cache,target=/root/.m2 \
 # ── Etapa 2: Runtime ligero ────────────────────────────────────────────────────
 FROM eclipse-temurin:21-jre-alpine
 
+# snappy-java (compresión Snappy de Kafka) requiere el loader glibc y libstdc++.
+# Alpine usa musl; gcompat y libc6-compat aportan la compatibilidad necesaria.
+RUN apk add --no-cache libc6-compat gcompat libstdc++
+
 # Hardening: Crear usuario no-root
 RUN addgroup -S spring && adduser -S spring -G spring
 USER spring:spring

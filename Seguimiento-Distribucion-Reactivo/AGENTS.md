@@ -7,6 +7,7 @@ Consumir telemetría desde Kafka, aplicar filtros de negocio, persistir estados 
 ## Reglas Técnicas (Críticas)
 
 - Paradigma: Totalmente reactivo usando Spring WebFlux. NO se permiten operaciones bloqueantes.
+- Hot Path protegido (`KafkaConsumerConfig.java`): `auto.offset.reset = latest` — el consumidor del hot path NUNCA debe reproducir el histórico acumulado del topic `vehiculos-entrada-telemetria` (retención de 14 días). Los recorridos históricos se leen por demanda con un consumidor efímero en `Gestion`, no desde este servicio.
 - Filtros de negocio:
   - Validar movimiento significativo.
   - Límite de actualización (throttle): máximo 1 actualización cada 2 segundos por vehículo.

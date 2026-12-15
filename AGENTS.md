@@ -12,6 +12,7 @@ Backend diseñado para el seguimiento de una flota de vehículos eléctricos y l
 - Servicio de Autenticaión: `controlDeIdentidad` Actua como intermediario entre keycloak y los clientes web maneja las peticiones de registro, autenticación y gestión de usuarios 
 - API-Gateway: `api-gateway` Gateway de los microservicio enruta las peticiones a su dirección correspondiente, valida tokens y aplica un RateLimiter para protección contra ataques de DoS
 - Eureka-Server: `ServidorDeRegistroDeServicios` Levanta un servidor de Eureka para el descubriemiento y registro de los microservicios para comprobar estado y balancear la carga 
+- Recorridos Históricos: Módulo `Historico` de `Gestion` expone `GET /api/v1/admin/recorridos`: reconstruye trayectorias de hasta 12 h dentro de los últimos 13 días leyendo bajo demanda (consumidor efímero sin grupo, partición por Murmur2 del gpsId) el topic `vehiculos-entrada-telemetria`, depura la traza (filtro de saltos por velocidad entre muestras con umbral configurable `historico.depuracion.max-velocidad-kmh` = 150 km/h y cortes de tramo ante saltos no plausibles; horaCorregida; detenciones con duración mínima configurable vía `duracionMinimaDetencionSeg` 5..3600, default `historico.detenciones.duracion-minima-default-seg` = 60 s, evaluada sobre duración cruda y con bordes estimados como punto medio) y devuelve tramos en Polyline con timestamps epoch segundos UTC. Documentación frontend en `docs/Recorridosdoc.md`.
 - Esquemas Compartidos: `eventos-flota` es una librería de esquemas Avro; TODOS los microservicios que usan Kafka deben importar sus clases generadas.
  
 
@@ -57,6 +58,10 @@ Sincronización de Contexto: El agente debe actualizar este y cualquier archivo 
         Administración: kafka-ui disponible en puerto 8085.
 
         Schema Registry: Puerto 8086. Esencial para la gestión de esquemas Avro.
+
+        Topic `vehiculos-entrada-telemetria`: 6 particiones, retention.ms = 14 días (1209600000), segment.ms = 1 día, message.timestamp.type = LogAppendTime (aplicado por el Ingestor con modifyTopicConfigs=true al arrancar). La retención de 14 días habilita el módulo de Recorridos Históricos de Gestion (ventana consultable de 13 días).
+
+        Compresión: el Ingestor publica con `compression.type=snappy`. Toda imagen Alpine runtime que consuma este topic (`Gestion`, `Seguimiento-Distribucion-Reactivo`) DEBE instalar `libc6-compat gcompat libstdc++`; sin ello snappy-java falla con `UnsatisfiedLinkError` (no encuentra `ld-linux-x86-64.so.2`) y el histórico responde 503.
 
     Bases de Datos (PostgreSQL 15.15):
     

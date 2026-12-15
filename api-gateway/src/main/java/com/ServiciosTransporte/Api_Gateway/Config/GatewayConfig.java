@@ -38,19 +38,25 @@ public class GatewayConfig {
         private String userSecret;
 
         private final KeyResolver ipKeyResolver;
+        private final KeyResolver userKeyResolver;
         private final RedisRateLimiter defaultRateLimiter;
         private final RedisRateLimiter authRateLimiter;
         private final RedisRateLimiter publicRateLimiter;
+        private final RedisRateLimiter historicoRateLimiter;
 
         public GatewayConfig(
-                        KeyResolver ipKeyResolver,
+                        @Qualifier("ipKeyResolver") KeyResolver ipKeyResolver,
+                        @Qualifier("userKeyResolver") KeyResolver userKeyResolver,
                         @Qualifier("defaultRateLimiter") RedisRateLimiter defaultRateLimiter,
                         @Qualifier("authRateLimiter") RedisRateLimiter authRateLimiter,
-                        @Qualifier("publicRateLimiter") RedisRateLimiter publicRateLimiter) {
+                        @Qualifier("publicRateLimiter") RedisRateLimiter publicRateLimiter,
+                        @Qualifier("historicoRateLimiter") RedisRateLimiter historicoRateLimiter) {
                 this.ipKeyResolver = ipKeyResolver;
+                this.userKeyResolver = userKeyResolver;
                 this.defaultRateLimiter = defaultRateLimiter;
                 this.authRateLimiter = authRateLimiter;
                 this.publicRateLimiter = publicRateLimiter;
+                this.historicoRateLimiter = historicoRateLimiter;
         }
 
         @Bean
@@ -116,6 +122,19 @@ public class GatewayConfig {
                                                                                 .setRateLimiter(authRateLimiter)
                                                                                 .setKeyResolver(ipKeyResolver)))
                                                 .uri(controlDeIdentidadUri))
+
+                                .route("gestionRecorridosHistoricos", r -> r
+                                                .path("/api/v1/admin/recorridos/**")
+                                                .and()
+                                                .method("GET")
+                                                .filters(f -> f
+                                                                .tokenRelay()
+                                                                .requestRateLimiter(config -> config
+                                                                                .setRateLimiter(historicoRateLimiter)
+                                                                                .setKeyResolver(userKeyResolver)))
+                                                .metadata("response-timeout", 12000)
+                                                .metadata("connect-timeout", 3000)
+                                                .uri(gestionUri))
 
                                 .route("Gestion", r -> r.path("/api/v1/admin/**", "/api/v1/conductores/**")
                                                 .filters(f -> f

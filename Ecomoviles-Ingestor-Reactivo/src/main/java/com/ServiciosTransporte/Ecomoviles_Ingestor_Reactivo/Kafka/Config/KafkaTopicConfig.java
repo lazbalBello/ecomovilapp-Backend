@@ -21,7 +21,9 @@ public class KafkaTopicConfig {
     public KafkaAdmin kafkaAdmin() {
         Map<String, Object> configs = new HashMap<>();
         configs.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        return new KafkaAdmin(configs);
+        KafkaAdmin admin = new KafkaAdmin(configs);
+        admin.setModifyTopicConfigs(true);
+        return admin;
     }
 
     @Bean
@@ -29,8 +31,10 @@ public class KafkaTopicConfig {
         return TopicBuilder.name("vehiculos-entrada-telemetria")
                 .partitions(6)
                 .replicas(1)
-                .config("retention.ms", "86400000")
+                .config("retention.ms", "1209600000") // 14 días
+                .config("segment.ms", "86400000")    // 1 día
                 .config("cleanup.policy", "delete")
+                .config("message.timestamp.type", "LogAppendTime")
                 .build();
     }
 

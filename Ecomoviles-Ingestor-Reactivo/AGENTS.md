@@ -11,6 +11,7 @@ Este servicio reactivo (Spring Boot) está dedicado a la ingesta directa y decod
   - **JT808**: Protocolo binario decodificado mediante clases generadas por Kaitai Struct (`.ksy`).
   - **IRIS 807 (Paquete 84)**: Decodificación ASCII delimitada por `>` y `<`, optimizada por búsqueda directa de índices y framing seguro en Netty.
 - **Control de Acceso No Bloqueante (Whitelist de GPS):** Mantiene una lista blanca en memoria RAM sincronizada de forma reactiva con el topic compactado de Kafka `flota-dispositivos-autorizados` (emitido desde `Gestion`). Descarta en nanosegundos cualquier trama de hardware GPS no registrado en el sistema.
+- **Gestión del Topic de Telemetría (`KafkaTopicConfig.java`):** El `KafkaAdmin` se crea con `admin.setModifyTopicConfigs(true)` para que las propiedades declaradas del topic `vehiculos-entrada-telemetria` se **apliquen/corrijan en el broker al arrancar**: 6 particiones, `retention.ms = 1209600000` (14 días — ventana consultable del módulo de Recorridos Históricos de `Gestion`), `segment.ms = 86400000` (1 día), `cleanup.policy = delete` y `message.timestamp.type = LogAppendTime` (la hora de Kafka manda; habilita la corrección de relojes desfasados en el pipeline histórico).
 - **Comunicación de Salida:** Publica la información validada en Kafka, requiriendo los esquemas base ubicados en la librería compartida de la organización (`eventos-flota`).
 
 ## Regla de Mantenimiento Obligatoria
