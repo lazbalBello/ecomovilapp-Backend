@@ -163,7 +163,8 @@ public class DepuradorPuntos {
                         .thenComparingLong(PuntoProcesado::offsetKafka))
                 .toList();
 
-        // 5. Deduplicación secundaria deltaT < 1s sobre hora efectiva
+        // 5. Deduplicación secundaria: colapsa mismo segundo SOLO si no hay movimiento real.
+        //    (sin hora GPS => recordTs; varios fixes pueden caer en el mismo segundo)
         List<PuntoProcesado> dedupT = new ArrayList<>();
         PuntoProcesado ultimo = null;
         List<Double> deltasT = new ArrayList<>();
@@ -173,11 +174,25 @@ public class DepuradorPuntos {
                 ultimo = p;
             } else {
                 long delta = p.timestampSeg() - ultimo.timestampSeg();
-                if (delta >= 1) {
-                    dedupT.add(p);
-                    deltasT.add((double) delta);
-                    ultimo = p;
+                double dist = GeoUtils.distanciaMetros(ultimo.lat(), ultimo.lon(), p.lat(), p.lon());
+                if (delta < 0) {
+                    // puede ser ráfaga mismo-segundo desplazada por +1s sintético; aceptar solo si hay movimiento real
+                    if (-delta <= 30 && dist > 10.0) {
+                        p = new PuntoProcesado(ultimo.timestampSeg() + 1, p.lat(), p.lon(), p.speed(), p.horaCorregida(), p.offsetKafka(), p.corteAntes());
+                        delta = 1;
+                    } else {
+                        continue; // fuera de orden residual / duplicado
+                    }
+                } else if (delta == 0 && dist <= 10.0) {
+                    continue; // duplicado real mismo instante/sin movimiento
+                } else if (delta == 0) {
+                    // mismo segundo pero se movió: conserva geometría con +1s sintético encadenado
+                    p = new PuntoProcesado(ultimo.timestampSeg() + 1, p.lat(), p.lon(), p.speed(), p.horaCorregida(), p.offsetKafka(), p.corteAntes());
+                    delta = 1;
                 }
+                dedupT.add(p);
+                deltasT.add((double) delta);
+                ultimo = p;
             }
         }
 

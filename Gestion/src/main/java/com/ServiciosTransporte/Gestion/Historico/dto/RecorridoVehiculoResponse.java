@@ -11,5 +11,12 @@ public record RecorridoVehiculoResponse(
         ResumenRecorridoDto resumen,
         List<TramoRecorridoDto> tramos,
         List<DetencionDto> detenciones,
-        Long datosDesdeSeg          // Epoch segundos UTC del dato más antiguo disponible (solo PARCIAL/SIN_DATOS por corte de retención)
-) {}
+        Long datosDesdeSeg,
+        List<PuntoRecorridoDto> puntos
+) {
+    public RecorridoVehiculoResponse(Long vehiculoId, EstadoRecorrido estado, int intervaloReporteSeg, int puntosConHoraCorregida,
+                                      double porcentajeHoraCorregida, ResumenRecorridoDto resumen,
+                                      List<TramoRecorridoDto> tramos, List<DetencionDto> detenciones, Long datosDesdeSeg) {
+        this(vehiculoId, estado, intervaloReporteSeg, puntosConHoraCorregida, porcentajeHoraCorregida, resumen, tramos, detenciones, datosDesdeSeg, List.of());
+    }
+}

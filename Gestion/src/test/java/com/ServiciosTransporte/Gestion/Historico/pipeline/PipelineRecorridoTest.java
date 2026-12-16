@@ -373,4 +373,24 @@ class PipelineRecorridoTest {
         }
 
     }
+
+    @Test
+    @DisplayName("10. Ráfaga mismo segundo (sin hora GPS): conserva puntos con movimiento real")
+    void testMismoSegundoConMovimientoNoColapsa() {
+        long t0 = ms(base);
+        List<RegistroCrudoTelemetria> registros = List.of(
+                registro(t0, LAT_BASE, LON_BASE),
+                registro(t0, LAT_BASE + 100.0 * METRO_GRADOS_LAT, LON_BASE),
+                registro(t0, LAT_BASE + 200.0 * METRO_GRADOS_LAT, LON_BASE),
+                registro(t0, LAT_BASE + 300.0 * METRO_GRADOS_LAT, LON_BASE),
+                registro(t0, LAT_BASE + 400.0 * METRO_GRADOS_LAT, LON_BASE)
+        );
+
+        DepuradorPuntos.ResultadoDepuracion depurado =
+                depuradorPuntos.depurar(registros, base.minusSeconds(60), base.plusSeconds(600));
+
+        assertEquals(5, depurado.puntos().size(), "No debe colapsar puntos con movimiento real en el mismo segundo");
+        assertTrue(depurado.puntos().get(4).timestampSeg() > depurado.puntos().get(0).timestampSeg(),
+                "Debe asignar timestamps sintéticos crecientes");
+    }
 }

@@ -2,6 +2,7 @@ package com.ServiciosTransporte.Gestion.Historico.servicio;
 
 import com.ServiciosTransporte.Gestion.Excepciones.*;
 import com.ServiciosTransporte.Gestion.Historico.dto.*;
+import com.ServiciosTransporte.Gestion.Historico.dto.PuntoProcesado;
 import com.ServiciosTransporte.Gestion.Historico.kafka.LectorTelemetriaKafka;
 import com.ServiciosTransporte.Gestion.Historico.kafka.RegistroCrudoTelemetria;
 import com.ServiciosTransporte.Gestion.Historico.pipeline.DepuradorPuntos;
@@ -18,7 +19,9 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
@@ -46,6 +49,11 @@ public class ServicioRecorridoHistorico {
     private final GeneradorTramos generadorTramos;
     private final Executor historicoTaskExecutor;
 
+    private static final long CACHE_TTL_MS = 30_000L;
+    private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+
+    private record CacheEntry(RecorridosHistoricosResponse value, long expiresAtMs) {}
+
     public ServicioRecorridoHistorico(
             IRepositorioVehiculo repositorioVehiculo,
             LectorTelemetriaKafka lectorKafka,
@@ -62,20 +70,27 @@ public class ServicioRecorridoHistorico {
     }
 
     public CompletableFuture<RecorridosHistoricosResponse> consultarRecorridos(ConsultaRecorridoFiltro filtro, String adminId) {
-        // 1. Validar parámetros de entrada (antes de tocar el semáforo ni la BD)
+        // 1. Validar parÃƒÂ¡metros de entrada (antes de tocar el semÃƒÂ¡foro ni la BD)
         validarParametros(filtro);
 
         Instant ahora = Instant.now();
         Instant desde = filtro.desde() != null ? filtro.desde() : ahora.minus(Duration.ofHours(filtro.ultimasHoras()));
         Instant hasta = filtro.hasta() != null ? filtro.hasta() : ahora;
 
-        // 1b. Resolver duración mínima de detención efectiva (valida el parámetro)
+        // 1b. Resolver duraciÃƒÂ³n mÃƒÂ­nima de detenciÃƒÂ³n efectiva (valida el parÃƒÂ¡metro)
         int duracionMinimaSeg = resolverDuracionMinimaDetencion(filtro);
 
-        // 2. Resolver vehiculoId -> gpsId ANTES de adquirir el semáforo (no retenerlo en consultas a BD)
+        
+        boolean cacheable = filtro.desde() != null && filtro.hasta() != null;
+        String cacheKey = cacheable ? cacheKey(filtro, desde, hasta, duracionMinimaSeg) : null;
+        CacheEntry cached = cacheKey != null ? cache.get(cacheKey) : null;
+        if (cached != null && cached.expiresAtMs() > System.currentTimeMillis()) {
+            return CompletableFuture.completedFuture(cached.value());
+        }
+// 2. Resolver vehiculoId -> gpsId ANTES de adquirir el semÃƒÂ¡foro (no retenerlo en consultas a BD)
         Map<Long, String> mapVehiculoGps = resolverVehiculos(filtro.vehiculos());
 
-        // 3. Adquirir semáforo (no bloqueante)
+        // 3. Adquirir semÃƒÂ¡foro (no bloqueante)
         if (!semaforo.tryAcquire()) {
             throw new ConsultaRecorridoConcurrenteException(
                     "Ya hay una consulta de recorridos en curso. Reintente en unos segundos.");
@@ -91,11 +106,20 @@ public class ServicioRecorridoHistorico {
                 }
             }, historicoTaskExecutor);
         } catch (RejectedExecutionException e) {
-            // Executor sin capacidad: liberar el semáforo tomado y responder 429
+            // Executor sin capacidad: liberar el semÃƒÂ¡foro tomado y responder 429
             semaforo.release();
             throw new ConsultaRecorridoConcurrenteException(
-                    "El servidor no tiene capacidad para procesar más consultas históricas en este momento. Reintente en unos segundos.");
+                    "El servidor no tiene capacidad para procesar mÃƒÂ¡s consultas histÃƒÂ³ricas en este momento. Reintente en unos segundos.");
         }
+
+        final String cacheKeyFinal = cacheKey;
+        future = future.thenApply(resp -> {
+            if (cacheKeyFinal != null) {
+                cache.put(cacheKeyFinal, new CacheEntry(resp, System.currentTimeMillis() + CACHE_TTL_MS));
+                cache.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= System.currentTimeMillis());
+            }
+            return resp;
+        });
 
         return future.exceptionally(ex -> {
             Throwable causa = ex.getCause() != null ? ex.getCause() : ex;
@@ -127,39 +151,63 @@ public class ServicioRecorridoHistorico {
         return solicitada;
     }
 
+    private String cacheKey(ConsultaRecorridoFiltro filtro, Instant desde, Instant hasta, int duracionMinimaSeg) {
+        List<Long> ids = new ArrayList<>(filtro.vehiculos());
+        Collections.sort(ids);
+        return ids + "|" + desde.getEpochSecond() + "|" + hasta.getEpochSecond() + "|" + duracionMinimaSeg;
+    }
+
     private Map<Long, String> resolverVehiculos(List<Long> vehiculoIds) {
         Map<Long, String> mapVehiculoGps = new LinkedHashMap<>();
         for (Long vehiculoId : vehiculoIds) {
             Vehiculo vehiculo = repositorioVehiculo.findById(vehiculoId)
                     .orElseThrow(() -> new EntityNotFoundException(
-                            "Vehículo con ID " + vehiculoId + " no encontrado."));
+                            "VehÃƒÂ­culo con ID " + vehiculoId + " no encontrado."));
             if (vehiculo.getGpsId() == null || vehiculo.getGpsId().isBlank()) {
                 throw new VehiculoSinGpsException(
-                        "El vehículo " + vehiculoId + " no tiene un dispositivo GPS asignado.");
+                        "El vehÃƒÂ­culo " + vehiculoId + " no tiene un dispositivo GPS asignado.");
             }
             mapVehiculoGps.put(vehiculoId, vehiculo.getGpsId());
         }
         return mapVehiculoGps;
     }
 
+
+    private List<PuntoRecorridoDto> muestrearPuntos(List<com.ServiciosTransporte.Gestion.Historico.dto.PuntoProcesado> puntos, int max) {
+        if (puntos == null || puntos.isEmpty()) return List.of();
+        List<com.ServiciosTransporte.Gestion.Historico.dto.PuntoProcesado> fuente = puntos;
+        if (puntos.size() > max) {
+            List<com.ServiciosTransporte.Gestion.Historico.dto.PuntoProcesado> m = new ArrayList<>(max);
+            double step = (puntos.size() - 1.0) / (max - 1);
+            for (int i = 0; i < max; i++) {
+                m.add(puntos.get((int) Math.round(i * step)));
+            }
+            fuente = m;
+        }
+        List<PuntoRecorridoDto> out = new ArrayList<>(fuente.size());
+        for (com.ServiciosTransporte.Gestion.Historico.dto.PuntoProcesado p : fuente) {
+            out.add(new PuntoRecorridoDto(p.lat(), p.lon(), p.timestampSeg(), p.speed()));
+        }
+        return out;
+    }
     private void validarParametros(ConsultaRecorridoFiltro filtro) {
         if (filtro.vehiculos() == null || filtro.vehiculos().isEmpty()) {
-            throw new ParametrosRecorridoInvalidosException("Debe especificar al menos un vehículo.");
+            throw new ParametrosRecorridoInvalidosException("Debe especificar al menos un vehÃƒÂ­culo.");
         }
         if (filtro.vehiculos().size() > MAX_VEHICULOS_POR_CONSULTA) {
             throw new ParametrosRecorridoInvalidosException(
-                    "Máximo " + MAX_VEHICULOS_POR_CONSULTA + " vehículos por consulta.");
+                    "MÃƒÂ¡ximo " + MAX_VEHICULOS_POR_CONSULTA + " vehÃƒÂ­culos por consulta.");
         }
         // IDs duplicados o no positivos
         Set<Long> idsUnicos = new HashSet<>();
         for (Long id : filtro.vehiculos()) {
             if (id == null || id <= 0) {
                 throw new ParametrosRecorridoInvalidosException(
-                        "El ID de vehículo " + id + " no es válido (debe ser un número positivo).");
+                        "El ID de vehÃƒÂ­culo " + id + " no es vÃƒÂ¡lido (debe ser un nÃƒÂºmero positivo).");
             }
             if (!idsUnicos.add(id)) {
                 throw new ParametrosRecorridoInvalidosException(
-                        "ID de vehículo duplicado: " + id + ".");
+                        "ID de vehÃƒÂ­culo duplicado: " + id + ".");
             }
         }
 
@@ -168,7 +216,7 @@ public class ServicioRecorridoHistorico {
 
         if (tieneRangoExplicito && tieneUltimasHoras) {
             throw new ParametrosRecorridoInvalidosException(
-                    "No se pueden especificar 'desde'/'hasta' y 'ultimasHoras' simultáneamente.");
+                    "No se pueden especificar 'desde'/'hasta' y 'ultimasHoras' simultÃƒÂ¡neamente.");
         }
         if (!tieneRangoExplicito && !tieneUltimasHoras) {
             throw new ParametrosRecorridoInvalidosException(
@@ -177,7 +225,7 @@ public class ServicioRecorridoHistorico {
 
         Instant ahora = Instant.now();
 
-        // 'hasta' no puede estar en el futuro (salvo pequeña tolerancia de desfase de reloj)
+        // 'hasta' no puede estar en el futuro (salvo pequeÃƒÂ±a tolerancia de desfase de reloj)
         if (filtro.hasta() != null && filtro.hasta().isAfter(ahora.plus(Duration.ofMinutes(TOLERANCIA_HASTA_FUTURO_MIN)))) {
             throw new ParametrosRecorridoInvalidosException("'hasta' no puede ser posterior al momento actual.");
         }
@@ -201,8 +249,8 @@ public class ServicioRecorridoHistorico {
             Instant limiteAntiguo = ahora.minus(Duration.ofDays(MAX_DIAS_RETENCION));
             if (filtro.desde().isBefore(limiteAntiguo)) {
                 throw new LimiteEscaneoExcedidoException(
-                        "El parámetro 'desde' supera el límite de retención de " + MAX_DIAS_RETENCION +
-                                " días. Solo se pueden consultar datos dentro de los últimos " + MAX_DIAS_RETENCION + " días.");
+                        "El parÃƒÂ¡metro 'desde' supera el lÃƒÂ­mite de retenciÃƒÂ³n de " + MAX_DIAS_RETENCION +
+                                " dÃƒÂ­as. Solo se pueden consultar datos dentro de los ÃƒÂºltimos " + MAX_DIAS_RETENCION + " dÃƒÂ­as.");
             }
         }
     }
@@ -220,7 +268,7 @@ public class ServicioRecorridoHistorico {
         Map<String, List<RegistroCrudoTelemetria>> datosCrudos = lectura.registrosPorGps();
         Map<String, Long> datosDesdeMsPorGps = lectura.datosDesdeMsPorGps();
 
-        // 3. Procesar cada vehículo a través del pipeline
+        // 3. Procesar cada vehÃƒÂ­culo a travÃƒÂ©s del pipeline
         List<RecorridoVehiculoResponse> respuestas = new ArrayList<>();
 
         for (Map.Entry<Long, String> entry : mapVehiculoGps.entrySet()) {
@@ -265,6 +313,8 @@ public class ServicioRecorridoHistorico {
                     depurado.puntos().size()
             );
 
+            List<PuntoRecorridoDto> puntosMuestreados = muestrearPuntos(detenciones.puntosColapsados(), 1500);
+
             EstadoRecorrido estado = datosDesdeDentroDeVentana ? EstadoRecorrido.PARCIAL : EstadoRecorrido.COMPLETO;
 
             respuestas.add(new RecorridoVehiculoResponse(
@@ -276,7 +326,8 @@ public class ServicioRecorridoHistorico {
                     tramos.resumen(),
                     tramos.tramos(),
                     detenciones.detenciones(),
-                    datosDesdeSeg
+                    datosDesdeSeg,
+                    puntosMuestreados
             ));
         }
 
@@ -298,3 +349,6 @@ public class ServicioRecorridoHistorico {
         );
     }
 }
+
+
+

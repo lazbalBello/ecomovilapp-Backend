@@ -36,6 +36,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(ControladorRecorridosAdmin.class)
 @Import(SecurityConfig.class)
+@org.springframework.test.context.TestPropertySource(properties = {
+        "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:9999",
+        "ISSUER=http://localhost:9999",
+        "JWK_URL=http://localhost:9999"
+})
 class ControladorRecorridosAdminTest {
 
     @Autowired private MockMvc mockMvc;
@@ -121,6 +126,13 @@ class ControladorRecorridosAdminTest {
                                         .claim("realm_access", Map.of("roles", List.of("user"))))
                                 .authorities(new SimpleGrantedAuthority("ROLE_user"))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("Sin autenticacion -> 401")
+    void testSinAutenticacion() throws Exception {
+        mockMvc.perform(get(RUTA).param("vehiculos", "1").param("ultimasHoras", "6"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
