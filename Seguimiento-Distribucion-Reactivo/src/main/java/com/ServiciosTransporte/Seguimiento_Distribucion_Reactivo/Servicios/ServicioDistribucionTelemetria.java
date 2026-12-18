@@ -39,7 +39,7 @@ public class ServicioDistribucionTelemetria {
     private String topicPublicoFormat;
 
     private static final String ESTADO_DEFECTO = EstadoCirculacion.ACTIVO.name();
-    private static final double UMBRAL_MOVIMIENTO_METROS = 10.0;
+    private static final double UMBRAL_MOVIMIENTO_METROS = 0.0;
     private static final long TIEMPO_MINIMO_ENVIO_MS = 2000;
 
     // Cambiado a String para facilitar el manejo con los datos de Avro

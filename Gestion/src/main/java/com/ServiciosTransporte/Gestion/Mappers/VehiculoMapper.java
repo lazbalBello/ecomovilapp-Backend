@@ -25,6 +25,7 @@ public interface VehiculoMapper {
 
     VehiculoLiteDto toVehiculoLiteDto(Vehiculo vehiculo);
 
+    @Mapping(target = "gpsId", source = "gpsId")
     VehiculoPublicoDto toVehiculoPublicoDto(Vehiculo vehiculo);
 
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)

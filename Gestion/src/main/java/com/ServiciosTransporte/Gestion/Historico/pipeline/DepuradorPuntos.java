@@ -233,7 +233,8 @@ public class DepuradorPuntos {
             } else {
                 PuntoProcesado ultimoAceptado = aceptados.get(aceptados.size() - 1);
                 boolean vuelveAlAncla = saltoPlausible(ultimoAceptado, p);
-                boolean continuaRacha = saltoPlausible(previo, p);
+                boolean rafaga = !saltoPlausible(previo, p) && esRafagaSintetica(previo, p);
+                boolean continuaRacha = saltoPlausible(previo, p) || rafaga;
 
                 if (vuelveAlAncla) {
                     // La racha fue ruido: se descarta y se conserva el ancla.
@@ -241,7 +242,7 @@ public class DepuradorPuntos {
                     aceptados.add(p);
                 } else if (continuaRacha && rachaCoherente(pendientes)) {
                     // Movimiento real sostenido: se confirma con corte explícito.
-                    confirmarMovimiento(aceptados, pendientes, p);
+                    confirmarMovimiento(aceptados, pendientes, p, rafaga);
                     pendientes.clear();
                 } else {
                     pendientes.add(p);
@@ -251,7 +252,7 @@ public class DepuradorPuntos {
 
         // Racha final sin resolver: solo se confirma si es coherente y tiene >= 2 puntos.
         if (!pendientes.isEmpty() && pendientes.size() >= 2 && rachaCoherente(pendientes)) {
-            confirmarMovimiento(aceptados, pendientes, null);
+            confirmarMovimiento(aceptados, pendientes, null, false);
         }
         pendientes.clear();
 
@@ -292,12 +293,61 @@ public class DepuradorPuntos {
 
     /** Comprueba que todos los saltos internos de una racha pendiente son plausibles. */
     private boolean rachaCoherente(List<PuntoProcesado> racha) {
+        if (racha.size() < 2) {
+            return true;
+        }
+        double rumboReferencia = 0.0;
+        double distanciaReferencia = 0.0;
+        boolean rafaga = false;
         for (int i = 1; i < racha.size(); i++) {
-            if (!saltoPlausible(racha.get(i - 1), racha.get(i))) {
+            PuntoProcesado a = racha.get(i - 1);
+            PuntoProcesado b = racha.get(i);
+            boolean saltoNormal = saltoPlausible(a, b);
+            boolean saltoRafaga = esRafagaSintetica(a, b);
+            if (!saltoNormal && !saltoRafaga) {
+                return false;
+            }
+            double distancia = GeoUtils.distanciaMetros(a.lat(), a.lon(), b.lat(), b.lon());
+            double rumbo = rumboGrados(a, b);
+            if (i == 1) {
+                rumboReferencia = rumbo;
+                distanciaReferencia = distancia;
+                rafaga = saltoRafaga;
+                continue;
+            }
+            if ((rafaga || saltoRafaga)
+                    && (Math.abs(diferenciaAngulos(rumbo, rumboReferencia)) > 25.0
+                    || distancia > distanciaReferencia * 2.0
+                    || distancia < distanciaReferencia * 0.5)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private boolean esRafagaSintetica(PuntoProcesado a, PuntoProcesado b) {
+        long dt = b.timestampSeg() - a.timestampSeg();
+        if (dt != 1L) {
+            return false;
+        }
+        double distancia = GeoUtils.distanciaMetros(a.lat(), a.lon(), b.lat(), b.lon());
+        double velocidad = b.speed() == null ? 0.0 : b.speed();
+        return distancia > 50.0 && distancia <= 1000.0 && velocidad <= 0.0;
+    }
+
+    private double rumboGrados(PuntoProcesado a, PuntoProcesado b) {
+        double dLon = Math.toRadians(b.lon() - a.lon());
+        double lat1 = Math.toRadians(a.lat());
+        double lat2 = Math.toRadians(b.lat());
+        double y = Math.sin(dLon) * Math.cos(lat2);
+        double x = Math.cos(lat1) * Math.sin(lat2)
+                - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+        return (Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0;
+    }
+
+    private double diferenciaAngulos(double a, double b) {
+        double diferencia = Math.abs(a - b) % 360.0;
+        return diferencia > 180.0 ? 360.0 - diferencia : diferencia;
     }
 
     /**
@@ -307,7 +357,8 @@ public class DepuradorPuntos {
      */
     private void confirmarMovimiento(List<PuntoProcesado> aceptados,
                                      List<PuntoProcesado> pendientes,
-                                     PuntoProcesado extra) {
+                                     PuntoProcesado extra,
+                                     boolean rafagaSintetica) {
         if (pendientes.isEmpty()) {
             if (extra != null) {
                 aceptados.add(extra);
@@ -316,7 +367,9 @@ public class DepuradorPuntos {
         }
 
         PuntoProcesado inicioNuevo = pendientes.get(0);
-        podarOrigenEspurio(aceptados, inicioNuevo);
+        if (!rafagaSintetica) {
+            podarOrigenEspurio(aceptados, inicioNuevo);
+        }
         boolean cortar = !aceptados.isEmpty();
 
         aceptados.add(new PuntoProcesado(
